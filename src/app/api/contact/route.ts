@@ -37,10 +37,10 @@ export async function POST(request: Request) {
       );
     }
 
-    // Optional Resend forwarding if configured
+    // Optional server-side Resend delivery if RESEND_API_KEY is configured
     const resendKey = process.env.RESEND_API_KEY;
-    const resendTo = process.env.CONTACT_TO_EMAIL;
-    if (resendKey && resendTo) {
+    const resendTo = process.env.CONTACT_TO_EMAIL || PROFILE.email;
+    if (resendKey) {
       const upstream = await fetch("https://api.resend.com/emails", {
         method: "POST",
         headers: {
@@ -66,51 +66,17 @@ export async function POST(request: Request) {
 
       return NextResponse.json({
         ok: true,
+        delivered: true,
         provider: "resend",
-        message: "Transmission delivered via Resend.",
+        message: `Transmission delivered to ${resendTo}.`,
       });
     }
 
-    // Web3Forms forwarding (uses configured key or Abihail's existing Web3Forms key)
-    const web3Key = process.env.WEB3FORMS_ACCESS_KEY || PROFILE.web3formsKey;
-    if (web3Key && process.env.ENABLE_WEB3FORMS === "true") {
-      const upstream = await fetch("https://api.web3forms.com/submit", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Accept: "application/json",
-        },
-        body: JSON.stringify({
-          access_key: web3Key,
-          name,
-          email,
-          replyto: email,
-          subject: "3D Portfolio contact transmission",
-          message,
-        }),
-      });
-
-      const result = await upstream.json().catch(() => ({}));
-      if (!upstream.ok || String(result.success).toLowerCase() !== "true") {
-        return NextResponse.json(
-          { error: "Web3Forms rejected the transmission." },
-          { status: 502 }
-        );
-      }
-
-      return NextResponse.json({
-        ok: true,
-        provider: "web3forms",
-        message: "Transmission received. Thanks for reaching out.",
-      });
-    }
-
-    // Local / unconfigured fallback
+    // Validated; client submits directly to Web3Forms (avoids server-side 403)
     return NextResponse.json({
       ok: true,
-      provider: "validated",
-      message:
-        "Transmission validated! Set ENABLE_WEB3FORMS=true or RESEND_API_KEY in .env.local for live delivery.",
+      delivered: false,
+      provider: "client-web3forms",
     });
   } catch {
     return NextResponse.json(

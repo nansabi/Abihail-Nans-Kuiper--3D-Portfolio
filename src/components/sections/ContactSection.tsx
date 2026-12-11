@@ -1,6 +1,6 @@
 "use client";
 
-import { FormEvent, useState } from "react";
+import { FormEvent, useRef, useState } from "react";
 import { ArrowUp, Check, Copy, Send } from "lucide-react";
 import { PROFILE } from "@/data/portfolio";
 import { SUITS, useThemeStore } from "@/store/useThemeStore";
@@ -9,6 +9,7 @@ export function ContactSection() {
   const suitId = useThemeStore((s) => s.suitId);
   const suit = SUITS[suitId];
 
+  const formRef = useRef<HTMLFormElement>(null);
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [message, setMessage] = useState("");
@@ -16,14 +17,17 @@ export function ContactSection() {
     "idle"
   );
   const [feedback, setFeedback] = useState("");
+  const [fallbackMailto, setFallbackMailto] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
 
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
     setStatus("sending");
     setFeedback("");
+    setFallbackMailto(null);
 
     try {
+      // 1. Validate inputs & use Resend if configured on the server
       const res = await fetch("/api/contact", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -35,16 +39,72 @@ export function ContactSection() {
         setFeedback(data.error || "Signal transmission failed.");
         return;
       }
-      setStatus("sent");
-      setFeedback(
-        data.message || "Transmission received. I will respond shortly."
-      );
-      setName("");
-      setEmail("");
-      setMessage("");
+
+      if (data.delivered) {
+        setStatus("sent");
+        setFeedback(
+          data.message || `Transmission delivered to ${PROFILE.email}.`
+        );
+        setName("");
+        setEmail("");
+        setMessage("");
+        return;
+      }
+
+      // 2. Direct browser delivery via Web3Forms to abihailnans@gmail.com
+      const formData = new FormData();
+      formData.append("access_key", PROFILE.web3formsKey);
+      formData.append("subject", "3D Portfolio contact transmission");
+      formData.append("name", name.trim());
+      formData.append("email", email.trim());
+      formData.append("replyto", email.trim());
+      formData.append("message", message.trim());
+
+      const isLocalhost =
+        typeof window !== "undefined" &&
+        ["localhost", "127.0.0.1", "[::1]"].includes(window.location.hostname);
+
+      if (isLocalhost && formRef.current) {
+        formRef.current.target = "_blank";
+        formRef.current.submit();
+        setStatus("sent");
+        setFeedback(
+          `Web3Forms opened in a new tab to deliver your message to ${PROFILE.email}.`
+        );
+        setName("");
+        setEmail("");
+        setMessage("");
+        return;
+      }
+
+      const w3Res = await fetch("https://api.web3forms.com/submit", {
+        method: "POST",
+        headers: { Accept: "application/json" },
+        body: formData,
+      });
+      const w3Data = await w3Res.json().catch(() => ({}));
+
+      if (w3Res.ok && String(w3Data.success).toLowerCase() === "true") {
+        setStatus("sent");
+        setFeedback(
+          `Transmission received! Delivered directly to ${PROFILE.email}.`
+        );
+        setName("");
+        setEmail("");
+        setMessage("");
+        return;
+      }
+
+      throw new Error(w3Data.message || "Web3Forms delivery unavailable.");
     } catch {
+      const mailto = `mailto:${PROFILE.email}?subject=${encodeURIComponent(
+        `Portfolio message from ${name || "Visitor"}`
+      )}&body=${encodeURIComponent(
+        `Name: ${name}\nEmail: ${email}\n\n${message}`
+      )}`;
+      setFallbackMailto(mailto);
       setStatus("error");
-      setFeedback("Network error while transmitting signal.");
+      setFeedback("Direct API delivery failed. Use the prefilled email link below.");
     }
   }
 
@@ -83,9 +143,19 @@ export function ContactSection() {
 
           {/* Form Card */}
           <form
+            ref={formRef}
+            action="https://api.web3forms.com/submit"
+            method="POST"
             onSubmit={handleSubmit}
             className="web-panel rounded-sm p-7 md:p-11 space-y-6"
           >
+            <input type="hidden" name="access_key" value={PROFILE.web3formsKey} />
+            <input
+              type="hidden"
+              name="subject"
+              value="3D Portfolio contact transmission"
+            />
+            <input type="hidden" name="replyto" value={email} />
             <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
               <div className="space-y-2">
                 <label
@@ -96,6 +166,7 @@ export function ContactSection() {
                 </label>
                 <input
                   id="contact-name"
+                  name="name"
                   type="text"
                   required
                   value={name}
@@ -114,6 +185,7 @@ export function ContactSection() {
                 </label>
                 <input
                   id="contact-email"
+                  name="email"
                   type="email"
                   required
                   value={email}
@@ -133,6 +205,7 @@ export function ContactSection() {
               </label>
               <textarea
                 id="contact-message"
+                name="message"
                 required
                 rows={4}
                 value={message}
@@ -158,15 +231,24 @@ export function ContactSection() {
             </button>
 
             {feedback && (
-              <p
-                role="status"
-                className="text-center font-mono-tech text-xs"
-                style={{
-                  color: status === "error" ? "#fb7185" : "#34d399",
-                }}
-              >
-                {feedback}
-              </p>
+              <div role="status" className="text-center font-mono-tech text-xs space-y-1.5">
+                <p
+                  style={{
+                    color: status === "error" ? "#fb7185" : "#34d399",
+                  }}
+                >
+                  {feedback}
+                </p>
+                {fallbackMailto && (
+                  <a
+                    href={fallbackMailto}
+                    className="inline-block underline"
+                    style={{ color: suit.primary }}
+                  >
+                    Open prefilled email to {PROFILE.email}
+                  </a>
+                )}
+              </div>
             )}
 
             {/* Direct Dispatch Row */}
